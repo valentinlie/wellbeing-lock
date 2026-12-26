@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wellbeing Timer Lock</title>
+<style>
+@import "https://mui.kernelsu.org/internal/insets.css"; /* both served by KernelSU itself */
+@import "https://mui.kernelsu.org/internal/colors.css";
+:root { color-scheme: light dark; }
+body { margin: 0; font: 16px/1.4 system-ui, sans-serif;
+  padding: calc(var(--window-inset-top, 0px) + 16px) 16px calc(var(--window-inset-bottom, 0px) + 16px);
+  background: var(--surface, Canvas); color: var(--onSurface, CanvasText); }
+h1 { font-size: 24px; margin: 8px 0 24px; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 4px;
+  border-radius: 12px; background: var(--surfaceContainer, #8882); }
+li div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+small, p { color: var(--onSurfaceVariant, inherit); }
+small { display: block; }
+button { font: inherit; min-height: 48px; padding: 0 20px; border: 0; border-radius: 24px;
+  background: var(--primary, #3b5ba9); color: var(--onPrimary, #fff); }
+button:disabled { opacity: .5; }
+button.plain { background: none; color: var(--primary, inherit); }
+dialog { border: 0; border-radius: 24px; padding: 24px; max-width: 320px;
+  background: var(--surfaceContainer, Canvas); color: inherit; }
+dialog::backdrop { background: #0008; }
+dialog div { display: flex; justify-content: flex-end; }
+</style>
+</head>
+<body>
+<h1>Wellbeing Timer Lock</h1>
+<p id="error" role="alert"></p>
+
+<h2>Locked</h2>
+<ul id="locked"></ul>
+
+<h2>Add a lock</h2>
+<ul id="unlocked"></ul>
+<p>Only apps with a timer can be locked. Set the timer in Digital Wellbeing first, then come back here.</p>
+<button id="open">Open Digital Wellbeing</button>
+
+<dialog id="confirm" aria-labelledby="question">
+  <p id="question"></p>
+  <div><button class="plain" id="cancel">Cancel</button><button id="lock">Lock</button></div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+let calls = 0, chosen;
+
+function exec(cmd) {
+  return new Promise((resolve, reject) => {
+    const cb = `exec_cb_${calls++}`;
+    window[cb] = (errno, stdout, stderr) => {
+      delete window[cb];
+      errno ? reject(new Error(stderr || `Command failed (${errno})`)) : resolve(stdout);
+    };
+    ksu.exec(cmd, '{}', cb);
+  });
+}
+const lockSh = args => exec(`/system/bin/sh /data/adb/modules/wellbeing-lock/lock.sh ${args}`);
+
+function labels(pkgs) {
+  try {
+    return Object.fromEntries(JSON.parse(ksu.getPackagesInfo(JSON.stringify(pkgs))).map(p => [p.packageName, p.appLabel]));
+  } catch { return {}; } // older KernelSU: package names are shown instead
+}
+
+function row(app) {
+  const li = document.createElement('li'), text = document.createElement('div'), small = document.createElement('small');
+  small.textContent = app.minutes ? `${app.minutes} min per day` : 'No timer set';
+  text.append(app.label, small);
+  li.append(text);
+  if (!app.locked) {
+    const b = document.createElement('button');
+    b.textContent = 'Lock';
+    b.setAttribute('aria-label', `Lock ${app.label}`);
+    b.onclick = () => {
+      chosen = app.pkg;
+      $('question').textContent = `Lock ${app.label} at ${app.minutes} min per day? You can still lower the timer, but not raise or delete it, and this lock cannot be removed here.`;
+      $('confirm').showModal();
+    };
+    li.append(b);
+  }
+  return li;
+}
+
+function fill(id, apps, empty) {
+  const p = document.createElement('li');
+  p.textContent = empty;
+  $(id).replaceChildren(...(apps.length ? apps.map(row) : [p]));
+}
+
+async function run(action) {
+  try { $('error').textContent = ''; await action(); }
+  catch (e) { $('error').textContent = `Error: ${e.message}`; }
+}
+
+async function refresh() {
+  const rows = (await lockSh('list')).split('\n').filter(Boolean).map(l => l.split('|'));
+  const names = labels(rows.map(r => r[0]));
+  const apps = rows.map(([pkg, minutes, locked]) => ({ pkg, minutes, locked: locked === '1', label: names[pkg] || pkg }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  fill('locked', apps.filter(a => a.locked), 'No locks yet');
+  fill('unlocked', apps.filter(a => !a.locked), 'Every timer is already locked');
+}
+
+$('cancel').onclick = () => $('confirm').close();
+$('lock').onclick = () => run(async () => {
+  $('lock').disabled = true;
+  try { await lockSh(`add '${chosen.replaceAll("'", "'\\''")}'`); }
+  finally { $('lock').disabled = false; $('confirm').close(); }
+  await refresh();
+});
+$('open').onclick = () => run(() => exec('/system/bin/am start -a com.google.android.apps.wellbeing.action.APP_USAGE_DASHBOARD'));
+document.addEventListener('visibilitychange', () => document.hidden || run(refresh)); // back from Wellbeing
+run(refresh);
+</script>
+</body>
+</html>

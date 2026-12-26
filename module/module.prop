@@ -1,0 +1,6 @@
+id=wellbeing-lock
+name=Wellbeing Timer Lock
+version=v1
+versionCode=1
+author=valentin
+description=Re-applies the locked Digital Wellbeing timers after an attempt to delete them.
