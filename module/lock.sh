@@ -1,8 +1,10 @@
 #!/system/bin/sh
 # Backend of the WebUI: lock.sh list | lock.sh add <package>
+# boot-completed.sh uses: lock.sh pause
 # There is deliberately no way to remove a lock here.
 M=${0%/*}
 DB=${DB:-/data/data/com.google.android.apps.wellbeing/databases/app_config}
+PM=${PM:-/system/bin/pm}
 
 # SQLite may create -wal/-shm files next to the database. They inherit our SELinux level, so
 # run at the database's level or Wellbeing could not open them.
@@ -27,6 +29,10 @@ case $1 in
     # A failed read must stop here, otherwise the existing locks would be dropped.
     old=$(sql "SELECT sql FROM sqlite_master WHERE name = 'lock_limit_delete';") || exit 1
     ids=$({ echo "$old" | grep -o "'single_package:[^']*'"; echo "$id"; } | sort -u | paste -sd, -)
-    sed "s/@LOCKED@/$ids/" "$M/lock.sql" | sql ;;
-  *) echo "usage: lock.sh list | add <package>" >&2; exit 1 ;;
+    sed "s/@LOCKED@/$ids/" "$M/lock.sql" | sql && /system/bin/sh "$0" pause ;;
+  pause) # Wellbeing never pauses a 0-minute app again, so pause it as root, which Wellbeing cannot undo.
+    /system/bin/sh "$0" list | while IFS='|' read -r pkg minutes locked; do
+      if [ "$minutes|$locked" = '0|1' ]; then "$PM" suspend --user 0 "$pkg" </dev/null; fi
+    done ;;
+  *) echo "usage: lock.sh list | add <package> | pause" >&2; exit 1 ;;
 esac
